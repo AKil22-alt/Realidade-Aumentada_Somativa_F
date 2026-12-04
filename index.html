@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maçã em RA</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { background: #d5e6b5; color: #1d3b1f; font: 600 17px/1.35 "Segoe UI", system-ui, sans-serif; }
+  #palco { position: fixed; inset: 0; overflow: hidden; isolation: isolate; }
+  #barra { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; width: min(440px, calc(100% - 32px));
+    padding: 16px; border-radius: 16px; background: #fffdf4; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #texto { grid-column: 1 / -1; }
+  button { min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; font: inherit; cursor: pointer; background: #d5e6b5; color: inherit; }
+  #ra { background: #1d3b1f; color: #fff; }
+  button:disabled { opacity: .6; cursor: default; }
+  button:focus-visible, a:focus-visible { outline: 3px solid #e0a526; outline-offset: 2px; }
+  a { color: inherit; }
+  [hidden] { display: none !important; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "mindar": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+} }
+</script>
+</head>
+<body>
+<div id="palco"></div>
+<div id="barra">
+  <p id="texto" aria-live="polite">Carregando a maçã…</p>
+  <button id="abrir" disabled>Abrir a maçã</button>
+  <button id="ra" disabled>Ver em RA</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const relogio = new THREE.Clock();
+let aberta = false, emRA = false, alvoVisivel = false;
+
+// ---------- Conteúdo 3D: maçã (.glb) ----------
+const conteudo = new THREE.Group();
+
+const gltf = await new GLTFLoader().loadAsync('maca.glb');
+conteudo.add(gltf.scene);
+const mixer = new THREE.AnimationMixer(gltf.scene);
+const montagem = mixer.clipAction(gltf.animations[0]);
+montagem.setLoop(THREE.LoopOnce).clampWhenFinished = true;
+montagem.play();
+montagem.time = montagem.getClip().duration;   // começa montada
+
+function atualizarTexto() {
+  $('abrir').textContent = aberta ? 'Montar a maçã' : 'Abrir a maçã';
+  if (emRA && !alvoVisivel) $('texto').innerHTML = 'Aponte a câmera para o <a href="marcador.png" target="_blank">marcador</a>, impresso ou em outra tela.';
+  else $('texto').textContent = aberta ? 'Esta é a maçã aberta. Toque em Montar para juntar as metades.' : 'Esta é a maçã inteira. Abra para ver por dentro.';
+}
+function abrir(valor) {
+  aberta = valor;
+  montagem.paused = false;
+  montagem.enabled = true;
+  montagem.timeScale = aberta ? -1 : 1;        // a mesma animação, para trás ou para frente
+  montagem.play();
+  atualizarTexto();
+}
+$('abrir').onclick = () => abrir(!aberta);
+
+function animar() {
+  mixer.update(Math.min(relogio.getDelta(), .1));
+}
+const luzes = () => {
+  const sol = new THREE.DirectionalLight('#fff', 2);
+  sol.position.set(1, 2, 3);
+  return [new THREE.HemisphereLight('#fff', '#b9c79a', 1.6), sol];
+};
+
+// ---------- Modo 3D, sem câmera ----------
+const cena = new THREE.Scene();
+cena.add(conteudo, ...luzes());
+const camera = new THREE.PerspectiveCamera(40, 1, .1, 50);
+const render = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+render.setPixelRatio(Math.min(devicePixelRatio, 2));
+$('palco').append(render.domElement);
+const controle = new OrbitControls(camera, render.domElement);
+controle.enablePan = false;
+function ajustar() {
+  const l = innerWidth, a = innerHeight;
+  render.setSize(l, a);
+  camera.aspect = l / a;
+  // cabe a maçã aberta (2,6 de largura) e sobra espaço para a barra
+  const d = Math.max(2.6 / camera.aspect, 3.3) / (2 * Math.tan(Math.PI / 9));
+  camera.position.set(0, .25, 1).setLength(d);
+  camera.setViewOffset(l, a, 0, 60, l, a);
+  controle.update();
+}
+ajustar();
+addEventListener('resize', ajustar);
+render.setAnimationLoop(() => { animar(); controle.update(); render.render(cena, camera); });
+
+// ---------- Modo RA: a maçã fica presa ao marcador real ----------
+$('ra').onclick = async () => {
+  if (emRA) return location.reload();
+  $('ra').disabled = true;
+  $('texto').textContent = 'Abrindo a câmera…';
+  let mindar;
+  try {
+    const { MindARThree } = await import('mindar');
+    mindar = new MindARThree({ container: $('palco'), imageTargetSrc: 'maca.mind', uiLoading: 'no', uiScanning: 'no', uiError: 'no' });
+    const ancora = mindar.addAnchor(0);
+    ancora.onTargetFound = () => { alvoVisivel = true; atualizarTexto(); };
+    ancora.onTargetLost = () => { alvoVisivel = false; atualizarTexto(); };
+    mindar.scene.add(...luzes());
+    await mindar.start();
+    render.setAnimationLoop(null);
+    removeEventListener('resize', ajustar);
+    render.domElement.remove();
+    conteudo.scale.setScalar(.42);
+    conteudo.position.z = .22;
+    ancora.group.add(conteudo);
+    emRA = true;
+    $('ra').textContent = 'Sair da RA';
+    abrir(true);
+    mindar.renderer.setAnimationLoop(() => { animar(); mindar.renderer.render(mindar.scene, mindar.camera); });
+  } catch (erro) {
+    console.warn(erro);
+    mindar?.renderer.domElement.remove();
+    mindar?.cssRenderer.domElement.remove();
+    $('texto').textContent = 'Não consegui abrir a câmera. Permita o acesso no navegador e tente de novo.';
+  }
+  $('ra').disabled = false;
+};
+
+$('abrir').disabled = $('ra').disabled = false;
+atualizarTexto();
+</script>
+</body>
+</html>
