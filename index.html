@@ -9,6 +9,8 @@
   html, body { height: 100%; overflow: hidden; }
   body { background: #d5e6b5; color: #1d3b1f; font: 600 17px/1.35 "Segoe UI", system-ui, sans-serif; }
   #palco { position: fixed; inset: 0; overflow: hidden; isolation: isolate; }
+  #aviso { position: fixed; top: calc(16px + env(safe-area-inset-top)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 32px);
+    padding: 10px 16px; border-radius: 10px; background: #a80f18; color: #fff; }
   #barra { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; width: min(440px, calc(100% - 32px));
     padding: 16px; border-radius: 16px; background: #fffdf4; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   #texto { grid-column: 1 / -1; }
@@ -29,6 +31,7 @@
 </head>
 <body>
 <div id="palco"></div>
+<p id="aviso" role="alert" hidden>⚠ Não coma as sementes</p>
 <div id="barra">
   <p id="texto" aria-live="polite">Carregando a maçã…</p>
   <button id="abrir" disabled>Abrir a maçã</button>
@@ -44,8 +47,25 @@ const $ = id => document.getElementById(id);
 const relogio = new THREE.Clock();
 let aberta = false, emRA = false, alvoVisivel = false;
 
-// ---------- Conteúdo 3D: maçã (.glb) ----------
+// ---------- Conteúdo 3D: maçã (.glb), setas e alerta ----------
 const conteudo = new THREE.Group();
+const guias = new THREE.Group();          // setas e alerta, só com a maçã aberta
+conteudo.add(guias);
+
+const setas = [-1, 1].map(lado => {       // apontam para o centro: "junte as metades"
+  const forma = new THREE.Shape([[-.2, .04], [.02, .04], [.02, .11], [.2, 0], [.02, -.11], [.02, -.04], [-.2, -.04]].map(p => new THREE.Vector2(...p)));
+  const seta = new THREE.Mesh(new THREE.ShapeGeometry(forma), new THREE.MeshBasicMaterial({ color: '#1d6fd8', side: THREE.DoubleSide }));
+  seta.rotation.z = lado > 0 ? Math.PI : 0;
+  seta.userData.lado = lado;
+  guias.add(seta);
+  return seta;
+});
+const aneis = [-1, 1].map(lado => {       // alerta pulsante em volta das sementes
+  const anel = new THREE.Mesh(new THREE.TorusGeometry(.2, .016, 8, 40), new THREE.MeshBasicMaterial({ color: '#e0101c' }));
+  anel.position.set(lado * .6, -.03, .03);
+  guias.add(anel);
+  return anel;
+});
 
 const gltf = await new GLTFLoader().loadAsync('maca.glb');
 conteudo.add(gltf.scene);
@@ -57,8 +77,9 @@ montagem.time = montagem.getClip().duration;   // começa montada
 
 function atualizarTexto() {
   $('abrir').textContent = aberta ? 'Montar a maçã' : 'Abrir a maçã';
+  $('aviso').hidden = !aberta || (emRA && !alvoVisivel);
   if (emRA && !alvoVisivel) $('texto').innerHTML = 'Aponte a câmera para o <a href="marcador.png" target="_blank">marcador</a>, impresso ou em outra tela.';
-  else $('texto').textContent = aberta ? 'Esta é a maçã aberta. Toque em Montar para juntar as metades.' : 'Esta é a maçã inteira. Abra para ver por dentro.';
+  else $('texto').textContent = aberta ? 'Siga as setas para juntar as metades.' : 'Esta é a maçã inteira. Abra para ver por dentro.';
 }
 function abrir(valor) {
   aberta = valor;
@@ -72,6 +93,10 @@ $('abrir').onclick = () => abrir(!aberta);
 
 function animar() {
   mixer.update(Math.min(relogio.getDelta(), .1));
+  const t = performance.now() / 1000;
+  guias.visible = aberta && montagem.time < .05;
+  setas.forEach(s => s.position.set(s.userData.lado * (.6 - .12 * (t % 1)), .72, .1));
+  aneis.forEach(a => a.scale.setScalar(1 + .1 * Math.sin(t * 6)));
 }
 const luzes = () => {
   const sol = new THREE.DirectionalLight('#fff', 2);
